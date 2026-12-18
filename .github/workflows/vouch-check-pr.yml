@@ -6,7 +6,7 @@ name: "Vouch - Check PR"
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     steps:
       - uses: mitchellh/vouch/action/check-pr@v1.5.0
         with:
