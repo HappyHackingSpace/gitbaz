@@ -2,6 +2,8 @@
 
 ![Banner](.github/banner.png)
 
+English · [Kurmancî](README.kmr.md)
+
 GitHub contributor context at a glance.
 
 > "Baz" means "falcon" in Kurdish, the animal with the sharpest eyesight.

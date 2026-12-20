@@ -1,2 +1,2 @@
 [files]
-extend-exclude = ["*.png", "*.jpg", "*.ico", "*.woff", "*.woff2"]
+extend-exclude = ["*.png", "*.jpg", "*.ico", "*.woff", "*.woff2", "README.kmr.md"]
