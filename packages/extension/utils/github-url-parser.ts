@@ -13,8 +13,8 @@ export const parseGitHubUrl = (url: string): ParsedGitHubUrl | undefined => {
 		const parsed = new URL(url);
 		if (parsed.hostname !== "github.com") return undefined;
 
-		const segments = parsed.pathname.split("/").filter(Boolean);
-		if (segments.length < 2) return undefined;
+		const [first, second, section, id] = parsed.pathname.split("/").filter(Boolean);
+		if (!first || !second) return undefined;
 
 		// Skip GitHub global/non-repo paths
 		const NON_REPO_PREFIXES = [
@@ -39,42 +39,40 @@ export const parseGitHubUrl = (url: string): ParsedGitHubUrl | undefined => {
 			"organizations",
 			"stars",
 		];
-		if (NON_REPO_PREFIXES.includes(segments[0])) return undefined;
+		if (NON_REPO_PREFIXES.includes(first)) return undefined;
 
 		// Org discussions: /orgs/X/discussions/N
-		if (segments[0] === "orgs" && segments[2] === "discussions" && segments[3]) {
+		if (first === "orgs" && section === "discussions" && id) {
 			return {
-				owner: segments[1],
+				owner: second,
 				repo: "",
 				type: "discussion",
-				number: Number.parseInt(segments[3], 10),
+				number: Number.parseInt(id, 10),
 			};
 		}
 
 		// Other org pages (/orgs/X/...) — no repo context
-		if (segments[0] === "orgs" && segments.length >= 2) {
-			return { owner: segments[1], repo: "", type: "unknown" };
+		if (first === "orgs") {
+			return { owner: second, repo: "", type: "unknown" };
 		}
-
-		const [owner, repo] = segments;
 
 		let type: "issue" | "pull" | "discussion" | "repo" | "unknown" = "unknown";
 		let number: number | undefined;
 
-		if (segments[2] === "issues" && segments[3]) {
+		if (section === "issues" && id) {
 			type = "issue";
-			number = Number.parseInt(segments[3], 10);
-		} else if (segments[2] === "pull" && segments[3]) {
+			number = Number.parseInt(id, 10);
+		} else if (section === "pull" && id) {
 			type = "pull";
-			number = Number.parseInt(segments[3], 10);
-		} else if (segments[2] === "discussions" && segments[3]) {
+			number = Number.parseInt(id, 10);
+		} else if (section === "discussions" && id) {
 			type = "discussion";
-			number = Number.parseInt(segments[3], 10);
-		} else if (!segments[2]) {
+			number = Number.parseInt(id, 10);
+		} else if (!section) {
 			type = "repo";
 		}
 
-		return { owner, repo, type, number };
+		return { owner: first, repo: second, type, number };
 	} catch {
 		return undefined;
 	}
@@ -86,7 +84,7 @@ const resolveOrgDiscussionRepo = (owner: string): string => {
 	const dataUrl = sidebar?.dataset.url;
 	if (dataUrl) {
 		const parts = dataUrl.split("/").filter(Boolean);
-		if (parts.length >= 3 && parts[0] === owner) return parts[1];
+		if (parts.length >= 3 && parts[0] === owner) return parts[1] ?? "";
 	}
 	return "";
 };

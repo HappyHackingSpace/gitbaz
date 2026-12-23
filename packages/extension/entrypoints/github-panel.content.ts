@@ -190,6 +190,7 @@ const wireVouchActions = (
 
 				const input = dialog.querySelector("input") as HTMLInputElement;
 				const [sendBtn, cancelBtn] = dialog.querySelectorAll("button");
+				if (!sendBtn || !cancelBtn) return;
 
 				cancelBtn.addEventListener("click", () => dialog.remove());
 				sendBtn.addEventListener("click", async () => {
@@ -625,10 +626,9 @@ const findAuthorUsername = (): string | undefined => {
 		const links = headerMeta.querySelectorAll<HTMLAnchorElement>(
 			'a[data-hovercard-type="user"], a[data-hovercard-type="bot"]',
 		);
-		if (links.length > 0) {
-			const text = links[0].textContent?.trim();
-			if (text) return appendBotSuffix(links[0], text);
-		}
+		const first = links[0];
+		const text = first?.textContent?.trim();
+		if (first && text) return appendBotSuffix(first, text);
 	}
 
 	return undefined;
