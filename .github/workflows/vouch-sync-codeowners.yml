@@ -9,6 +9,11 @@ concurrency:
   group: vouch-manage
   cancel-in-progress: false
 
+# The org default token is read-only; the sync opens and merges a CODEOWNERS PR.
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   sync:
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
