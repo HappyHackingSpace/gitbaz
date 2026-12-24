@@ -32,9 +32,19 @@ import type {
 	VouchActionResponse,
 	VouchStatusResponse,
 } from "../utils/messaging.js";
+import {
+	findRepoSidebar,
+	getSidebarOffsetSelector,
+	isInsideReactRoot,
+	waitForRepoSidebar,
+} from "../utils/repo-sidebar.js";
 import cssText from "./github-panel.content/style.css?inline";
 
 const PANEL_ID = "gitbaz-panel";
+const SIDEBAR_OFFSET_STYLE_ID = "gitbaz-sidebar-offset";
+const PANEL_GAP_PX = 16;
+let injectedUrl = "";
+let activePortalCleanup: (() => void) | null = null;
 
 const formatAccountAge = (years: number): string => {
 	if (years < 1) return `${Math.round(years * 12)} mo`;
@@ -670,51 +680,138 @@ const findSidebar = (): Element | null => {
 	return null;
 };
 
-const findRepoSidebar = (): Element | null => {
-	// New React code-view layout: About sidebar lives in a SplitPageLayout pane
-	const sidebarSelectors = [
-		'[data-component="SplitPageLayout.Pane"]',
-		'[class*="CodeViewSidebar-module"][class*="borderGrid"]',
-		".Layout-sidebar",
-		'aside[role="complementary"]',
-		".BorderGrid",
-	];
-
-	for (const selector of sidebarSelectors) {
-		const el = document.querySelector(selector);
-		if (el) return el;
+const removeExistingPanel = (): void => {
+	if (activePortalCleanup) {
+		activePortalCleanup();
+		activePortalCleanup = null;
 	}
 
-	return null;
-};
+	const offsetStyle = document.getElementById(SIDEBAR_OFFSET_STYLE_ID);
+	if (offsetStyle) offsetStyle.remove();
 
-// Last resort when the sidebar never renders. Kept separate from findRepoSidebar:
-// `main` always exists, so mixing it in made waitFor resolve before React hydrated the About pane.
-const findRepoContentFallback = (): Element | null => {
-	const fallbackSelectors = ["#repo-content-turbo-frame", ".repository-content", "main"];
-
-	for (const selector of fallbackSelectors) {
-		const el = document.querySelector(selector);
-		if (el) return el;
-	}
-
-	return null;
-};
-
-const injectPanel = (
-	html: string,
-	onTabSwitch?: (tabId: string, paneEl: HTMLElement) => void,
-	targetOverride?: Element | null,
-): void => {
 	const existing = document.getElementById(PANEL_ID);
 	if (existing) {
 		const parent = existing.parentElement;
 		if (parent?.dataset.gitbazWrapper) parent.remove();
 		else existing.remove();
 	}
+};
+
+/**
+ * Mounts the panel on document.body positioned cleanly over the top padding of a React-owned
+ * sidebar. Reserving space via a <style> in <head> keeps React's DOM subtree 100% untouched
+ * so GitHub's React SSR hydration and reconciliation can never crash with Error #418.
+ */
+const mountPortalOverReactSidebar = (
+	wrapper: HTMLElement,
+	container: HTMLElement,
+	shadow: ShadowRoot,
+	sidebar: Element,
+	offsetSelector: string,
+): void => {
+	const existingOffsetStyle = document.getElementById(SIDEBAR_OFFSET_STYLE_ID);
+	if (existingOffsetStyle) existingOffsetStyle.remove();
+
+	// Measure the sidebar's natural padding-top before our offset stylesheet is applied
+	const initialStyle = window.getComputedStyle(sidebar);
+	const basePadTop = Number.parseFloat(initialStyle.paddingTop) || 0;
+	const firstChild = sidebar.firstElementChild;
+	const firstChildMarginTop = firstChild
+		? Number.parseFloat(window.getComputedStyle(firstChild).marginTop) || 0
+		: 0;
+	const negativeMarginCompensation = firstChildMarginTop < 0 ? -firstChildMarginTop : 0;
+
+	const offsetStyle = document.createElement("style");
+	offsetStyle.id = SIDEBAR_OFFSET_STYLE_ID;
+	document.head.appendChild(offsetStyle);
+
+	wrapper.style.position = "absolute";
+	wrapper.style.zIndex = "1";
+	wrapper.style.boxSizing = "border-box";
+	wrapper.dataset.gitbazPortal = "true";
+	document.body.appendChild(wrapper);
+
+	let rafId: number | null = null;
+	let lastRule = "";
+
+	const syncPosition = () => {
+		rafId = null;
+		if (!wrapper.isConnected) return;
+
+		if (!sidebar.isConnected) {
+			wrapper.style.display = "none";
+			if (lastRule !== "") {
+				offsetStyle.textContent = "";
+				lastRule = "";
+			}
+			return;
+		}
+
+		const paneRect = sidebar.getBoundingClientRect();
+		if (paneRect.width <= 0 || paneRect.height <= 0) {
+			wrapper.style.display = "none";
+			if (lastRule !== "") {
+				offsetStyle.textContent = "";
+				lastRule = "";
+			}
+			return;
+		}
+
+		const cs = window.getComputedStyle(sidebar);
+		const padLeft = Number.parseFloat(cs.paddingLeft) || 0;
+		const padRight = Number.parseFloat(cs.paddingRight) || 0;
+		const contentWidth = Math.max(0, paneRect.width - padLeft - padRight);
+
+		wrapper.style.display = "block";
+		wrapper.style.left = `${paneRect.left + window.scrollX + padLeft}px`;
+		wrapper.style.top = `${paneRect.top + window.scrollY + basePadTop}px`;
+		wrapper.style.width = `${contentWidth}px`;
+
+		const panelEl = shadow.querySelector<HTMLElement>(".gitbaz-panel");
+		const cardHeight = Math.ceil((panelEl ?? container).getBoundingClientRect().height);
+		const requiredPadTop =
+			cardHeight > 0 ? basePadTop + cardHeight + PANEL_GAP_PX + negativeMarginCompensation : 0;
+		const nextRule =
+			requiredPadTop > 0
+				? `${offsetSelector} { padding-top: ${requiredPadTop}px !important; }`
+				: "";
+		if (nextRule !== lastRule) {
+			offsetStyle.textContent = nextRule;
+			lastRule = nextRule;
+		}
+	};
+
+	const scheduleSync = () => {
+		if (rafId !== null) return;
+		rafId = window.requestAnimationFrame(syncPosition);
+	};
+
+	const resizeObserver = new ResizeObserver(scheduleSync);
+	resizeObserver.observe(sidebar);
+	resizeObserver.observe(wrapper);
+	resizeObserver.observe(document.documentElement);
+	window.addEventListener("resize", scheduleSync, { passive: true });
+
+	// Initial synchronous layout pass
+	syncPosition();
+
+	activePortalCleanup = () => {
+		if (rafId !== null) window.cancelAnimationFrame(rafId);
+		resizeObserver.disconnect();
+		window.removeEventListener("resize", scheduleSync);
+		offsetStyle.remove();
+	};
+};
+
+const injectPanel = (
+	html: string,
+	onTabSwitch?: (tabId: string, paneEl: HTMLElement) => void,
+	targetOverride?: Element | null,
+): boolean => {
+	removeExistingPanel();
 
 	const sidebar = targetOverride ?? findSidebar();
-	if (!sidebar) return;
+	if (!sidebar) return false;
 
 	const container = document.createElement("div");
 	container.id = PANEL_ID;
@@ -764,7 +861,13 @@ const injectPanel = (
 	wrapper.style.position = "relative";
 	wrapper.dataset.gitbazWrapper = "true";
 	wrapper.appendChild(container);
-	sidebar.prepend(wrapper);
+
+	const offsetSelector = isInsideReactRoot(sidebar) ? getSidebarOffsetSelector(sidebar) : null;
+	if (offsetSelector) {
+		mountPortalOverReactSidebar(wrapper, container, shadow, sidebar, offsetSelector);
+	} else {
+		sidebar.prepend(wrapper);
+	}
 
 	// Place a real <a> with hovercard attrs in the main document over the avatar
 	const avatarImg = content.querySelector<HTMLImageElement>(".gitbaz-tab-avatar");
@@ -811,6 +914,9 @@ const injectPanel = (
 			onTabSwitch(activeTab.dataset.tab, activePane);
 		}
 	}
+
+	injectedUrl = window.location.href;
+	return true;
 };
 
 // --- Activity loaders ---
@@ -877,33 +983,51 @@ const sendMsg = <T>(message: unknown): Promise<T> => {
 
 // --- Main loader ---
 
+const MAX_REINJECTIONS_PER_URL = 3;
 let lastUrl = "";
 let loadGeneration = 0;
+let isLoading = false;
+let reinjectCount = 0;
 
 const loadPanel = async (): Promise<void> => {
+	if (!chrome.runtime?.id) return;
+
+	const currentUrl = window.location.href;
+	if (currentUrl === lastUrl && document.getElementById(PANEL_ID)) return;
+	if (currentUrl !== lastUrl) {
+		reinjectCount = 0;
+	}
+	lastUrl = currentUrl;
+
+	const generation = ++loadGeneration;
+	const isStale = () => generation !== loadGeneration;
+	isLoading = true;
+
 	try {
-		if (!chrome.runtime?.id) return;
-
-		const currentUrl = window.location.href;
-		if (currentUrl === lastUrl && document.getElementById(PANEL_ID)) return;
-		lastUrl = currentUrl;
-
-		const generation = ++loadGeneration;
-		const isStale = () => generation !== loadGeneration;
-
 		const parsed = parseGitHubUrl(currentUrl);
-		if (!parsed || parsed.type === "unknown") return;
+		if (!parsed || parsed.type === "unknown") {
+			removeExistingPanel();
+			return;
+		}
 
 		const tokenResponse = await sendMsg<TokenResponse>({ type: "GET_TOKEN" });
 		if (isStale()) return;
 		if (!tokenResponse.token) {
-			injectPanel(createSetupPanel());
+			if (parsed.type === "repo") {
+				const repoTarget = await waitForRepoSidebar();
+				if (!repoTarget || isStale()) return;
+				injectPanel(createSetupPanel(), undefined, repoTarget);
+			} else {
+				const sidebar = await waitFor(findSidebar, 10, 300);
+				if (!sidebar || isStale()) return;
+				injectPanel(createSetupPanel(), undefined, sidebar);
+			}
 			return;
 		}
 
 		// Repo pages: no author detection needed, show repo context directly
 		if (parsed.type === "repo") {
-			const repoTarget = (await waitFor(findRepoSidebar, 10, 300)) ?? findRepoContentFallback();
+			const repoTarget = await waitForRepoSidebar();
 			if (!repoTarget || isStale()) return;
 			injectPanel(
 				buildSinglePanel("Repository", '<span class="gitbaz-loading">Loading...</span>'),
@@ -916,11 +1040,15 @@ const loadPanel = async (): Promise<void> => {
 				repo,
 			});
 			if (isStale()) return;
+			const currentRepoTarget = (): Element | null =>
+				findRepoSidebar() ?? (repoTarget.isConnected ? repoTarget : null);
 			if (response.result) {
+				const target = currentRepoTarget();
+				if (!target) return;
 				injectPanel(
 					buildSinglePanel("Repository", renderRepoContent(response.result)),
 					undefined,
-					repoTarget,
+					target,
 				);
 				// Async-load bus factor (separate REST call, doesn't block panel)
 				const loadBusFactor = (attempt: number) => {
@@ -942,10 +1070,12 @@ const loadPanel = async (): Promise<void> => {
 				};
 				loadBusFactor(0);
 			} else {
+				const target = currentRepoTarget();
+				if (!target) return;
 				injectPanel(
 					createErrorPanel(response.error ?? "Failed to load repository"),
 					undefined,
-					repoTarget,
+					target,
 				);
 			}
 			return;
@@ -1175,6 +1305,10 @@ const loadPanel = async (): Promise<void> => {
 		}
 	} catch {
 		// Extension context invalidated or navigation race — ignore
+	} finally {
+		if (generation === loadGeneration) {
+			isLoading = false;
+		}
 	}
 };
 
@@ -1185,33 +1319,47 @@ export default defineContentScript({
 		loadPanel();
 
 		let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-		const scheduleLoad = () => {
+		const scheduleLoad = (force = false) => {
 			clearTimeout(debounceTimer);
-			lastUrl = "";
+			if (force) lastUrl = "";
 			debounceTimer = setTimeout(() => loadPanel(), 150);
 		};
 
+		const tryReinject = () => {
+			if (reinjectCount >= MAX_REINJECTIONS_PER_URL) return;
+			reinjectCount++;
+			scheduleLoad();
+		};
+
 		// GitHub uses Turbo for SPA navigation
-		document.addEventListener("turbo:load", scheduleLoad);
-		document.addEventListener("turbo:render", scheduleLoad);
-		document.addEventListener("turbo:frame-load", scheduleLoad);
+		document.addEventListener("turbo:load", () => scheduleLoad(true));
+		document.addEventListener("turbo:render", () => scheduleLoad(true));
+		document.addEventListener("turbo:frame-load", () => {
+			if (window.location.href !== lastUrl) {
+				scheduleLoad(true);
+			} else if (!isLoading && !document.getElementById(PANEL_ID)) {
+				tryReinject();
+			}
+		});
 
 		// Fallback: detect URL changes via title mutations and popstate
 		const titleObserver = new MutationObserver(() => {
-			if (window.location.href !== lastUrl) scheduleLoad();
+			if (window.location.href !== lastUrl) scheduleLoad(true);
 		});
 		titleObserver.observe(document.querySelector("head > title") ?? document.head, {
 			childList: true,
 			subtree: true,
 			characterData: true,
 		});
-		window.addEventListener("popstate", scheduleLoad);
+		window.addEventListener("popstate", () => scheduleLoad(true));
 
 		// Robust fallback: observe body for content changes (covers turbo-frame swaps)
 		const bodyObserver = new MutationObserver(() => {
 			const url = window.location.href;
-			if (url !== lastUrl || !document.getElementById(PANEL_ID)) {
-				scheduleLoad();
+			if (url !== lastUrl) {
+				scheduleLoad(true);
+			} else if (!isLoading && injectedUrl === url && !document.getElementById(PANEL_ID)) {
+				tryReinject();
 			}
 		});
 		bodyObserver.observe(document.body, { childList: true, subtree: true });
