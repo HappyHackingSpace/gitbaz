@@ -12,7 +12,7 @@ jobs:
   manage:
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || 'hhs' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: mitchellh/vouch/action/manage-by-discussion@v1.5.0
         with:
