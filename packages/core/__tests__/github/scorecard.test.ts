@@ -21,7 +21,7 @@ const mockScorecardResult = {
 
 describe("fetchScorecard", () => {
 	afterEach(() => {
-		vi.restoreAllMocks();
+		vi.clearAllMocks();
 	});
 
 	it("returns mapped scorecard result on success", async () => {
