@@ -8,4 +8,8 @@
 #  - One handle per line (without @), sorted alphabetically.
 #  - Prefix with minus to denounce: -username [optional reason]
 #  - Comments start with #.
+arjinalbay
+baranylcn
 dogancanbakir
+omarkurt
+recepgunes1
