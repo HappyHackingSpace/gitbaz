@@ -11,11 +11,16 @@ import { createGitBazClient } from "../../src/github/client.js";
 
 // Mock Octokit
 vi.mock("@octokit/core", () => ({
-	Octokit: vi.fn().mockImplementation(() => ({
-		graphql: vi.fn(),
-		request: vi.fn(),
-	})),
+	Octokit: vi.fn(),
 }));
+
+// The client calls `new Octokit()`, and vitest 4 cannot construct a mock whose
+// implementation is an arrow function.
+const constructing = (instance: unknown) =>
+	// biome-ignore lint/complexity/useArrowFunction: the mock must be constructible
+	function () {
+		return instance;
+	} as never;
 
 // Mock scorecard fetcher
 vi.mock("../../src/github/scorecard.js", () => ({
@@ -53,7 +58,7 @@ describe("createGitBazClient", () => {
 			graphql: vi.fn().mockResolvedValue(mockGraphQLResponse),
 			request: vi.fn().mockResolvedValue({ data: { total_count: 3 } }),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
@@ -203,7 +208,7 @@ describe("getPullRequest", () => {
 			graphql: vi.fn().mockResolvedValue(mockPRGraphQLResponse),
 			request: vi.fn(),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
@@ -251,7 +256,7 @@ describe("getIssue", () => {
 			graphql: vi.fn().mockResolvedValue(mockIssueGraphQLResponse),
 			request: vi.fn(),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
@@ -298,7 +303,7 @@ describe("getDiscussion", () => {
 			graphql: vi.fn().mockResolvedValue(mockDiscussionGraphQLResponse),
 			request: vi.fn(),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
@@ -370,7 +375,7 @@ describe("getRepositoryContext", () => {
 			graphql: vi.fn().mockResolvedValue(mockRepoGraphQLResponse),
 			request: vi.fn(),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
@@ -431,7 +436,7 @@ describe("searchUsers", () => {
 			graphql: vi.fn(),
 			request: vi.fn().mockResolvedValue(searchResponse),
 		};
-		vi.mocked(Octokit).mockImplementation(() => mockOctokit as never);
+		vi.mocked(Octokit).mockImplementation(constructing(mockOctokit));
 	});
 
 	afterEach(() => {
